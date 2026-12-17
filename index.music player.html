@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Now playing</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+[hidden]{display:none!important}
+html,body{height:100%;overflow:hidden;background:#111;color:#fff;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display",Inter,system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+#bg{position:fixed;inset:-20%;background:#222 center/cover;filter:blur(70px) saturate(1.7) brightness(.55);transition:background-image 1s}
+main{position:relative;height:100%;display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:5vw;padding:max(32px,env(safe-area-inset-top)) max(5vw,env(safe-area-inset-right)) max(24px,env(safe-area-inset-bottom)) max(5vw,env(safe-area-inset-left))}
+#left{align-self:center;justify-self:center;width:min(100%,520px);min-width:0}
+#art{width:100%;aspect-ratio:1;object-fit:cover;border-radius:14px;box-shadow:0 30px 70px #0008;transition:transform .5s cubic-bezier(.3,1.3,.5,1);display:block}
+.paused #art{transform:scale(.86)}
+h1{font-size:clamp(20px,2.4vw,30px);margin-top:24px;letter-spacing:-.01em}
+h1,#artist{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#artist{font-size:clamp(16px,1.8vw,22px);opacity:.6;margin-top:2px}
+#track{height:6px;border-radius:3px;background:#fff3;margin-top:22px;overflow:hidden}
+#fill{height:100%;width:0;background:#fffc}
+#times{display:flex;justify-content:space-between;font-size:12px;opacity:.55;margin-top:8px;font-variant-numeric:tabular-nums}
+#lyrics{position:relative;overflow-y:auto;min-height:0;scrollbar-width:none;-webkit-mask-image:linear-gradient(transparent,#000 14%,#000 80%,transparent);mask-image:linear-gradient(transparent,#000 14%,#000 80%,transparent)}
+#lyrics::-webkit-scrollbar{display:none}
+#lines{padding:36vh 0 50vh}
+#lines p{font-size:clamp(26px,3.6vw,46px);font-weight:700;line-height:1.2;letter-spacing:-.02em;padding:.45em 0;opacity:.32;filter:blur(1.5px);transform-origin:left;transform:scale(.96);transition:.45s}
+#lines p.on{opacity:1;filter:none;transform:none}
+#lines.plain p{opacity:.85;filter:none;transform:none;font-size:clamp(20px,2.4vw,30px)}
+.browsing p{filter:none!important}
+button,input{font:inherit;color:#fff;border:0;border-radius:99px;padding:11px 18px;background:#ffffff26}
+button{cursor:pointer}
+button,input{font:inherit;font-size:15px;color:#fff;border:0;border-radius:99px;padding:10px 18px;background:#ffffff26}
+button{cursor:pointer}
+#bar{position:fixed;z-index:2;top:max(12px,env(safe-area-inset-top));left:5vw;right:5vw;display:flex;gap:10px}
+#link{flex:1;min-width:0}
+#sync{position:fixed;z-index:2;right:5vw;bottom:max(10px,env(safe-area-inset-bottom));display:flex;gap:10px;align-items:center;opacity:.6;font-variant-numeric:tabular-nums}
+#sync button{font-size:13px;padding:7px 12px}
+#video{height:max(200px,24vh);margin-top:14px;border-radius:12px;overflow:hidden;background:#0006}
+#video iframe{width:100%;height:100%;border:0;display:block}
+#lines p{cursor:pointer}
+main{padding-top:74px!important;padding-bottom:56px!important}
+#art{width:min(100%,34vh);margin:auto}
+h1{margin-top:16px}
+#track{margin-top:14px}
+@media (orientation:portrait){
+ main{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);gap:12px}
+ #left{width:100%;display:grid;grid-template-columns:clamp(90px,22vw,200px) minmax(0,1fr);column-gap:20px;align-content:end}
+ #video{grid-column:1/-1;height:max(200px,26vh)}
+ #art{grid-row:1/3;width:100%}
+ h1{margin:0;align-self:end}
+ #track,#times{grid-column:1/-1}
+ #lines{padding:12vh 0 40vh}
+}
+</style>
+</head>
+<body>
+<div id="bg"></div>
+<main>
+ <section id="left">
+  <img id="art" alt="Cover art">
+  <h1 id="title"></h1>
+  <div id="artist"></div>
+  <div id="track"><div id="fill"></div></div>
+  <div id="times"><span id="now"></span><span id="left_t"></span></div>
+  <div id="video"><div id="player"></div></div>
+ </section>
+ <section id="lyrics"><div id="lines"></div></section>
+</main>
+<form id="bar">
+ <input id="link" placeholder="Paste a YouTube song or playlist link" autocomplete="off" autocapitalize="off" spellcheck="false">
+ <button>Play</button>
+</form>
+<div id="sync"><button id="earlier" type="button">Lyrics earlier</button><span id="off">0.0s</span><button id="later" type="button">Lyrics later</button></div>
+<script>
+const $=id=>document.getElementById(id);
+let song={id:null,dur:1,pos:0,at:0,playing:false}, lyr=[], active=-1, touched=0, demo=true, player, offset=0, pending;
+
+function show(s){
+ const changed=s.id!==song.id; song={...s,at:performance.now()};
+ document.body.classList.toggle('paused',!s.playing);
+ if(!changed)return false;
+ $('title').textContent=s.title; $('artist').textContent=s.artist;
+ $('art').src=s.art; $('bg').style.backgroundImage=`url("${s.art}")`;
+ return true;
+}
+function setLyrics(list,plain){
+ lyr=plain?[]:list; active=-1; $('lines').className=plain?'plain':'';
+ $('lines').replaceChildren(...list.map(l=>{const p=document.createElement('p');p.textContent=l.text||'♪';if(!plain)p.onclick=()=>{touched=0;if(!demo)player.seekTo(Math.max(0,l.t+offset),true)};return p}));
+ $('lyrics').scrollTop=0;
+}
+const note=t=>setLyrics([{text:t}],true);
+function parseLRC(s){
+ const out=[];
+ for(const row of s.split('\n')){
+  const tags=[...row.matchAll(/\[(\d+):(\d+(?:\.\d+)?)\]/g)];
+  const text=row.replace(/\[[^\]]*\]/g,'').trim();
+  for(const m of tags)out.push({t:+m[1]*60+ +m[2],text});
+ }
+ return out.sort((a,b)=>a.t-b.t);
+}
+async function loadLyrics(s){
+ note('Finding lyrics…');
+ try{
+  const r=await fetch('https://lrclib.net/api/search?'+new URLSearchParams(s.first?{track_name:s.title,artist_name:s.first}:{q:s.title}));
+  const all=r.ok?await r.json():[];
+  const near=x=>Math.abs(x.duration-s.dur);
+  const d=all.filter(x=>x.syncedLyrics).sort((x,y)=>near(x)-near(y))[0]||all.find(x=>x.plainLyrics)||all[0];
+  if(song.id!==s.id)return;
+  if(d?.instrumental)note('Instrumental');
+  else if(d?.syncedLyrics)setLyrics(parseLRC(d.syncedLyrics));
+  else if(d?.plainLyrics)setLyrics(d.plainLyrics.split('\n').map(text=>({text})),true);
+  else note('No lyrics found for this one.');
+ }catch{if(song.id===s.id)note('Couldn’t reach the lyrics service.')}
+}
+
+const fmt=s=>`${Math.floor(s/60)}:${String(Math.floor(s%60)).padStart(2,'0')}`;
+function frame(){
+ let pos=song.pos+(song.playing?(performance.now()-song.at)/1000:0);
+ if(demo)pos%=song.dur;
+ pos=Math.min(pos,song.dur);
+ $('fill').style.width=pos/song.dur*100+'%';
+ $('now').textContent=fmt(pos); $('left_t').textContent='-'+fmt(song.dur-pos);
+ let i=-1; while(i+1<lyr.length&&lyr[i+1].t<=pos-offset+.25)i++;
+ const ps=$('lines').children;
+ if(i!==active){ps[active]?.classList.remove('on');ps[i]?.classList.add('on');active=i;}
+ const browsing=Date.now()-touched<4000; $('lyrics').classList.toggle('browsing',browsing);
+ if(!browsing&&lyr.length){
+  const p=ps[Math.max(active,0)], box=$('lyrics');
+  const want=p.offsetTop-box.clientHeight*.3;
+  if(Math.abs(want-box.scrollTop)>1)box.scrollTop+=(want-box.scrollTop)*.12+Math.sign(want-box.scrollTop);
+ }
+ requestAnimationFrame(frame);
+}
+for(const e of ['touchstart','touchmove','wheel'])$('lyrics').addEventListener(e,()=>touched=Date.now(),{passive:true});
+
+function parseTitle(raw,channel){
+ const clean=raw.replace(/[([{][^)\]}]*(official|video|audio|lyric|visuali[sz]er|remaster|hd|4k|mv)[^)\]}]*[)\]}]/gi,'').split('|')[0].trim();
+ const who=channel.replace(/ - Topic$|VEVO$| Official$/i,'').trim();
+ const m=clean.split(/\s+[-–—]\s+/);
+ const [artist,title]=m.length>1?[m[0],m.slice(1).join(' - ')]:[who,clean];
+ return {artist,title:title.replace(/^["“]|["”]$/g,''),first:artist.split(/,| & | feat\.? | ft\.? | x /i)[0].trim()};
+}
+async function cover(s,videoId){
+ let art=`https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+ try{
+  const r=await fetch('https://itunes.apple.com/search?'+new URLSearchParams({term:s.first+' '+s.title,entity:'song',limit:5}));
+  const want=s.first.toLowerCase();
+  const hit=(await r.json()).results.find(x=>x.artistName.toLowerCase().includes(want));
+  if(hit)art=hit.artworkUrl100.replace('100x100','1000x1000');
+ }catch{}
+ if(song.id!==videoId)return;
+ $('art').src=art; $('bg').style.backgroundImage=`url("${art}")`;
+}
+function tick(){
+ if(demo||!player?.getVideoData)return;
+ const v=player.getVideoData(), dur=player.getDuration();
+ if(!v.video_id||!v.title||!dur)return;
+ const s={id:v.video_id,...parseTitle(v.title,v.author||''),album:'',art:blank,dur,pos:player.getCurrentTime(),playing:player.getPlayerState()===1};
+ const keep=song.id===s.id?$('art').src:blank; s.art=keep;
+ if(show(s)){offset=0;$('off').textContent='0.0s';loadLyrics(s);cover(s,s.id)}
+}
+function parseLink(text){
+ try{
+  const u=new URL(text.trim()), host=u.hostname.replace(/^(www|m|music)\./,'');
+  if(host!=='youtube.com'&&host!=='youtu.be')return null;
+  const id=host==='youtu.be'?u.pathname.slice(1):u.searchParams.get('v')||u.pathname.match(/\/(shorts|embed|live)\/([\w-]{11})/)?.[2];
+  const list=u.searchParams.get('list');
+  return id||list?{id,list}:null;
+ }catch{return null}
+}
+function load({id,list}){
+ demo=false; song.id=null;
+ if(list)player.loadPlaylist({list,listType:'playlist'}); else player.loadVideoById(id);
+}
+window.onYouTubeIframeAPIReady=()=>{
+ player=new YT.Player('player',{width:'100%',height:'100%',playerVars:{playsinline:1,rel:0},events:{
+  onReady:()=>{if(pending)load(pending);setInterval(tick,500)},
+  onError:()=>note('YouTube won’t play this one here. Try another upload of the song.')
+ }});
+};
+$('bar').onsubmit=e=>{
+ e.preventDefault();
+ const found=parseLink($('link').value);
+ if(!found){$('link').value='';$('link').placeholder='That isn’t a YouTube link. Try again.';return}
+ $('link').blur(); $('link').value='';
+ if(player?.loadVideoById)load(found); else pending=found;
+};
+const nudge=d=>{offset+=d;$('off').textContent=(offset>0?'+':'')+offset.toFixed(1)+'s'};
+$('earlier').onclick=()=>nudge(-.5);
+$('later').onclick=()=>nudge(.5);
+
+const svg=s=>'data:image/svg+xml,'+encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">${s}</svg>`);
+const blank=svg('<rect width="100" height="100" fill="#2c2c2e"/>');
+function startDemo(){
+ const art=svg('<rect width="100" height="100" fill="#1d2b64"/><circle cx="68" cy="34" r="34" fill="#f8766d"/><circle cx="22" cy="78" r="42" fill="#6a3fa0"/><circle cx="72" cy="86" r="24" fill="#ffc46b"/>');
+ show({id:'demo',title:'Harbour Lights (demo)',artist:'A made-up song',art,dur:40,pos:0,playing:true});
+ setLyrics(['Evening folds along the water','Every window turning gold','I was counting little ferries','Losing track of getting old','Stay a while, the tide is slow','Let the harbour lights come on','Nothing here we need to know','Only that the day is gone','',''].map((text,i)=>({t:i*4,text})));
+}
+async function lock(){try{await navigator.wakeLock.request('screen')}catch{}}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)lock()});
+document.addEventListener('click',lock,{once:true});
+
+startDemo(); lock(); frame();
+const api=document.createElement('script'); api.src='https://www.youtube.com/iframe_api'; document.head.append(api);
+</script>
+</body>
+</html>
